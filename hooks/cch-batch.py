@@ -65,7 +65,7 @@ CACHE_WRAP = HOOKS_DIR / 'cache-wrap.py'
 
 sys.path.insert(0, str(HOOKS_DIR))
 
-from lib import guards  # noqa: E402
+from lib import cmdfile, guards  # noqa: E402
 from lib.event_log import log_event  # noqa: E402
 
 _CD_PREFIX_RE = re.compile(r'^\s*cd\s+([^\s;&|]+)\s*&&\s*(.*)$')
@@ -79,8 +79,10 @@ def _run_one(cmd: str) -> tuple[str, int]:
     in-band ([exit N] / stub exit:) within stdout.
     """
     try:
+        path = cmdfile.stash(cmd) if cmdfile.needs_cmdfile(cmd) else None
+        argv = (['--cmd-file', str(path)] if path is not None else ['--', cmd])
         proc = subprocess.run(
-            [sys.executable, str(CACHE_WRAP), '--', cmd],
+            [sys.executable, str(CACHE_WRAP), *argv],
             stdout=subprocess.PIPE,
             stderr=None,
             check=False,

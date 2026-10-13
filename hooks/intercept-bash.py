@@ -37,6 +37,10 @@ try:
 except Exception:                       # no guards -> pass through unwrapped
     guards = None
 try:
+    from lib import cmdfile
+except Exception:                       # no stash -> inline argv as before
+    cmdfile = None
+try:
     from lib.event_log import log_event
 except Exception:                       # logging must never break a hook
     def log_event(*_args, **_kwargs):
@@ -105,7 +109,19 @@ def main() -> int:
     cwd = data.get('cwd') or os.getcwd()
 
     if should_skip_wrap(cmd):
-        sys.stdout.write('{}\n')
+        # A batch heredoc sits verbatim in Claude Code's own `bash -c`, so a
+        # pkill -f on one of its lines kills the batch's parent shell.
+        path = (cmdfile.stash(cmd) if cmdfile is not None and _is_batch(cmd)
+                and cmdfile.needs_cmdfile(cmd) else None)
+        if path is None:
+            sys.stdout.write('{}\n')
+            return 0
+        json.dump({'hookSpecificOutput': {
+            'hookEventName': 'PreToolUse',
+            'updatedInput': {**tool_input,
+                             'command': cmdfile.run_and_remove_line(path)},
+        }}, sys.stdout)
+        sys.stdout.write('\n')
         return 0
 
     # A cch-batch invocation carries every batched command inside its heredoc,
@@ -131,7 +147,12 @@ def main() -> int:
             log_event(event, sid=sid, cmd_head=cmd[:120])
 
     env_prefix = f'CCH_SESSION_ID={shlex.quote(sid)} ' if sid else ''
-    wrapped = f'{env_prefix}{WRAPPER_PATH} -- {shlex.quote(cmd)}'
+    path = (cmdfile.stash(cmd) if cmdfile is not None
+            and cmdfile.needs_cmdfile(cmd) else None)
+    if path is not None:
+        wrapped = f'{env_prefix}{WRAPPER_PATH} --cmd-file {shlex.quote(str(path))}'
+    else:
+        wrapped = f'{env_prefix}{WRAPPER_PATH} -- {shlex.quote(cmd)}'
     response = {
         'hookSpecificOutput': {
             'hookEventName': 'PreToolUse',

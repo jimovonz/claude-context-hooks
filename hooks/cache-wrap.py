@@ -167,14 +167,25 @@ def _maybe_convert_html(inner: str, stdout_bytes: bytes, exit_code: int) -> byte
 
 def main() -> int:
     # Argv: cache-wrap.py -- <inner command...>
-    if len(sys.argv) < 3 or sys.argv[1] != '--':
+    #   or: cache-wrap.py --cmd-file PATH  (command text kept out of argv;
+    #       see lib/cmdfile.py — stops pkill -f / pgrep -f matching ancestors)
+    cmd_file = None
+    if len(sys.argv) == 3 and sys.argv[1] == '--cmd-file':
+        cmd_file = sys.argv[2]
+        try:
+            with open(cmd_file, encoding='utf-8', errors='replace') as f:
+                inner = f.read()
+        except OSError as e:
+            sys.stderr.write(f'cache-wrap: cannot read {cmd_file}: {e}\n')
+            return 2
+    elif len(sys.argv) < 3 or sys.argv[1] != '--':
         sys.stderr.write('cache-wrap: usage: cache-wrap.py -- <command>\n')
         return 2
-
-    # The inner command is everything after '--', joined back into one
-    # bash -c argument. intercept-bash.py passes a single shell-quoted
-    # argument so sys.argv[2] is normally the whole string.
-    inner = ' '.join(sys.argv[2:])
+    else:
+        # The inner command is everything after '--', joined back into one
+        # bash -c argument. intercept-bash.py passes a single shell-quoted
+        # argument so sys.argv[2] is normally the whole string.
+        inner = ' '.join(sys.argv[2:])
 
     if init_ccm_cache is not None:
         init_ccm_cache()
@@ -183,7 +194,7 @@ def main() -> int:
     # for measurement; stderr streams through directly.
     try:
         proc = subprocess.run(
-            ['bash', '-c', inner],
+            ['bash', cmd_file] if cmd_file else ['bash', '-c', inner],
             stdout=subprocess.PIPE,
             stderr=None,
             check=False,
@@ -191,6 +202,12 @@ def main() -> int:
     except FileNotFoundError:
         sys.stderr.write('cache-wrap: bash not found on PATH\n')
         return 127
+    finally:
+        if cmd_file:
+            try:
+                os.unlink(cmd_file)
+            except OSError:
+                pass
 
     stdout_bytes = proc.stdout or b''
     exit_code = proc.returncode

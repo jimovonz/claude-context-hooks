@@ -142,11 +142,14 @@ returned 0.
 (Reference: `CCH_PROPAGATE_EXIT=1` restores raw exit propagation;
 wrapper-usage errors like bad argv still propagate loudly.)
 
-**`pkill -f` / `pgrep -f` self-match.** `-f` matches the whole command
-line, including the wrapper chain that contains your own pattern, so
-`pkill -f forscan_elm.py` kills its own shell (exit 144). Use a PID file
-(`echo $! > x.pid; kill "$(cat x.pid)"`) or exclude yourself
-(`pgrep -f foo | grep -v $$`).
+**`pkill -f` / `pgrep -f` are safe to use directly.** The Bash hook runs any
+command containing `pkill`, `pgrep`, `killall` or `ps … | grep` from a private
+script file, so the pattern no longer appears in any ancestor's command line
+and cannot match the calling shell. Plain `pkill -f forscan_elm.py` works.
+
+**Waiting on a condition.** `sleep N; check` is refused by the harness. Write
+the wait as `until CHECK; do sleep 5; done` (Bash with `run_in_background`
+for one notification, or Monitor for a stream) from the start.
 
 **`cch-batch.py` — run many independent commands concurrently in ONE
 tool call.** Pipe commands (one per line, blanks and `#`-comments

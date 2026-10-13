@@ -84,12 +84,83 @@ _OVERRIDE_TTL_S = 7 * 86400
 
 # ---------------------------------------------------------------- shell shape
 
-_SEGMENT_RE = re.compile(r'\|\||&&|[|;&]')
+# `<<TAG`, `<<-TAG`, `<<'TAG'`, `<<"TAG"`; not the `<<<` here-string.
+_HEREDOC_RE = re.compile(r"(?<!<)<<(-?)(?!<)\s*(['\"]?)([A-Za-z_][\w-]*)\2")
+
+
+def strip_heredocs(cmd: str) -> str:
+    """Drop heredoc bodies: they are data fed to a command, not commands.
+
+    Without this, `cat > x.py <<'EOF'` and `python3 - <<'EOF'` are judged
+    on words inside the body. An unterminated heredoc drops the rest, which
+    fails open (fewer blocks), never closed.
+    """
+    lines = cmd.split('\n')
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        for m in _HEREDOC_RE.finditer(line):
+            tabs, tag = m.group(1), m.group(3)
+            while i < len(lines):
+                body = lines[i].lstrip('\t') if tabs else lines[i]
+                i += 1
+                if body == tag:
+                    break
+    return '\n'.join(out)
+
+
+def split_pipeline(cmd: str) -> list[tuple[str, str]]:
+    """(segment, operator after it) pairs, split on | || && ; & and newline.
+
+    Quote-aware: separators inside '...' or "..." do not split, so the remote
+    command in `ssh host 'cd x; cat y.py'` stays one ssh segment. Heredoc
+    bodies are removed first. `>&`, `&>` and `|&` are redirects, not splits.
+    """
+    cmd = strip_heredocs(cmd)
+    parts, buf, quote, i, n = [], [], None, 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if quote:
+            buf.append(c)
+            if c == '\\' and quote == '"' and i + 1 < n:
+                buf.append(cmd[i + 1])
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c == '\\' and i + 1 < n:
+            buf.append(c + cmd[i + 1])
+            i += 1
+        elif c in ('"', "'"):
+            quote = c
+            buf.append(c)
+        elif c in '|;&\n':
+            two = cmd[i:i + 2]
+            prev = cmd[i - 1] if i else ''
+            if c == '&' and (prev == '>' or two == '&>'):
+                buf.append(c)          # 2>&1, &>file
+            elif two == '|&':
+                parts.append((''.join(buf), '|'))
+                buf = []
+                i += 1
+            elif two in ('||', '&&', ';;'):
+                parts.append((''.join(buf), two))
+                buf = []
+                i += 1
+            else:
+                parts.append((''.join(buf), c))
+                buf = []
+        else:
+            buf.append(c)
+        i += 1
+    parts.append((''.join(buf), ''))
+    return [(s.strip(), op) for s, op in parts if s.strip()]
 
 
 def segments(cmd: str) -> list[str]:
-    """Shell segments of a command line (split on | || && ; &)."""
-    return [s.strip() for s in _SEGMENT_RE.split(cmd) if s.strip()]
+    """Shell segments of a command line (split on | || && ; & newline)."""
+    return [s for s, _ in split_pipeline(cmd)]
 
 
 def _argv0(segment: str) -> str:
@@ -123,13 +194,27 @@ def _strip_rtk(segment: str) -> str:
 
 # ------------------------------------------------------------------- bulk read
 
+# Consumers that keep a piped read from landing whole in context.
+_BOUNDING_CONSUMERS = frozenset({
+    'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'wc', 'sed', 'awk',
+    'diff', 'md5sum', 'sha256sum', 'python3', 'python', 'jq',
+})
+# stdout redirect (> file, >> file, 1> file, &> file); not 2> or >&2.
+_STDOUT_REDIRECT_RE = re.compile(r'(?:^|\s)(?:1?>>?|&>)(?!&)')
+
+
 def _extract_code_file(cmd_tail: str) -> Optional[str]:
-    """Return the last non-flag token if it has a code extension."""
+    """Return the last file operand if it has a code extension.
+
+    Redirect tokens (`2>/dev/null`, `2>&1`) are skipped, so they no longer
+    hide the file in front of them.
+    """
     for tok in reversed(cmd_tail.split()):
-        if not tok.startswith('-'):
-            if Path(tok).suffix.lower() in _CODE_EXTS:
-                return tok
-            return None
+        if tok.startswith('-') or '>' in tok or tok.startswith('<'):
+            continue
+        if Path(tok).suffix.lower() in _CODE_EXTS:
+            return tok
+        return None
     return None
 
 
@@ -137,6 +222,8 @@ def _bulk_read_segment(segment: str) -> Optional[str]:
     effective = _strip_rtk(segment)
 
     if re.match(r'^cat\b', effective):
+        if _STDOUT_REDIRECT_RE.search(effective[3:]):
+            return None  # cat > f <<EOF, cat a.py > b.py: nothing enters context
         if _extract_code_file(effective[3:]):
             return _BULK_READ_REDIRECT
         return None
@@ -162,10 +249,16 @@ def check_bulk_read(cmd: str) -> Optional[str]:
     Previously only the first pipe segment was inspected, so `true && cat
     foo.py` walked straight through.
     """
-    for seg in segments(cmd):
+    parts = split_pipeline(cmd)
+    for i, (seg, op) in enumerate(parts):
         reason = _bulk_read_segment(seg)
-        if reason:
-            return reason
+        if not reason:
+            continue
+        # `cat f.py | head`, `cat f.py | rg x`: the consumer bounds the read.
+        if op == '|' and i + 1 < len(parts):
+            if _argv0(_strip_rtk(parts[i + 1][0])) in _BOUNDING_CONSUMERS:
+                continue
+        return reason
     return None
 
 

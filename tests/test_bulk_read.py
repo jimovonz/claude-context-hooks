@@ -64,8 +64,45 @@ def test_cat_json_allowed(run_hook):
     _assert_allowed(out)
 
 
-def test_cat_piped_denied(run_hook):
-    rc, out, _ = run_hook(HOOK, {'tool_input': {'command': 'cat foo.py | grep def'}})
+def test_cat_piped_to_unbounded_consumer_denied(run_hook):
+    rc, out, _ = run_hook(HOOK, {'tool_input': {'command': 'cat foo.py | sort'}})
+    assert rc == 0
+    _assert_denied(out)
+
+
+@pytest.mark.parametrize('command', [
+    'cat foo.py | grep def',
+    'cat -n foo.py | sed -n 1,40p',
+    'rtk cat foo.py | head -20',
+])
+def test_cat_piped_to_bounding_consumer_allowed(run_hook, command):
+    rc, out, _ = run_hook(HOOK, {'tool_input': {'command': command}})
+    assert rc == 0
+    _assert_allowed(out)
+
+
+@pytest.mark.parametrize('command', [
+    "cat > gen.py <<'EOF'\nimport os\nprint(1)\nEOF",
+    "cd /tmp && cat >> notes.py << EOF\nx = 1\nEOF\npython3 notes.py",
+    'cat a.py > b.py',
+    "python3 - <<'EOF'\nimport subprocess\nsubprocess.run('cat foo.py; ls', shell=True)\nEOF",
+    "ssh host 'cd /srv; cat app.py'",
+    'printf %s "a; cat foo.py"',
+])
+def test_not_a_local_read_allowed(run_hook, command):
+    rc, out, _ = run_hook(HOOK, {'tool_input': {'command': command}})
+    assert rc == 0
+    _assert_allowed(out)
+
+
+@pytest.mark.parametrize('command', [
+    'cat foo.py 2>/dev/null',
+    'cat foo.py 2>&1',
+    'cd src\ncat foo.py',
+    "cat > x.txt <<'EOF'\nhi\nEOF\ncat foo.py",
+])
+def test_whole_read_still_denied(run_hook, command):
+    rc, out, _ = run_hook(HOOK, {'tool_input': {'command': command}})
     assert rc == 0
     _assert_denied(out)
 
