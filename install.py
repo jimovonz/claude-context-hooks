@@ -84,6 +84,8 @@ HOOK_FILES = [
     'lib/delta.py',
     'lib/outline.py',
     'lib/supersede.py',
+    'lib/cmdfile.py',
+    'lib/readlog.py',
     'cch-gain.py',
 ]
 
@@ -599,7 +601,17 @@ def remove() -> None:
     print(f'  Removed {removed_files} symlinks from {HOOKS_DST}')
 
 
+KNOWN_FLAGS = {'--check', '--remove', '--no-instructions', '--skip-rtk', '--skip-search-tools'}
+
+
 def main() -> int:
+    unknown = [a for a in sys.argv[1:] if a not in KNOWN_FLAGS]
+    if unknown:
+        # Any unrecognised argument (including --help) must not fall through to
+        # a full install, which rewrites settings.json and the CLAUDE.md block.
+        print(f'usage: install.py [{" | ".join(sorted(KNOWN_FLAGS))}]')
+        print(f'unknown argument(s): {" ".join(unknown)}; nothing was changed')
+        return 0 if unknown == ['--help'] or unknown == ['-h'] else 2
     if '--check' in sys.argv:
         print_preflight(preflight())
         return 0

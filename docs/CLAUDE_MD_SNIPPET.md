@@ -22,6 +22,8 @@ equivalent.
 | Run many commands at once     | pipe one-per-line to `cch-batch.py` (concurrent, one tool call — see below) |
 | Remote work over SSH          | `ssh-tool.py open NAME user@host [--password-file PATH] [-A] [-L/-R spec]` then `ssh-tool.py run NAME -- CMD` — persistent multiplexed session (no per-turn reconnect/reauth), still gets cch caching for free since it's a plain wrapped Bash command. `ssh-tool.py --help` for detach/tunnel/copy/list/reset. Plain `ssh`/`sshpass` remain fine for anything one-off. |
 
+**Use the browser whenever a page needs it.** If `curl` returns a JS shell, an empty listing or a login wall, render it with `cch-html.py --url URL` before calling the page unreachable. Never report "needs a browser" as a blocker.
+
 **cch-html — when and when not.** It is a READ tool for page *content*.
 Use it when you want what a page *says* (articles, docs, listings, any
 remote page). Do NOT use it when you need the actual markup — attributes,

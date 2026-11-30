@@ -218,6 +218,15 @@ def main() -> int:
     # BEFORE the threshold check so a converted page may return inline.
     stdout_bytes = _maybe_convert_html(inner, stdout_bytes, exit_code)
 
+    # Read log: which source line ranges this session read (best-effort,
+    # never raises). cairn maps them to symbols for evidence and coverage.
+    if exit_code == 0:
+        try:
+            from lib.readlog import record as record_reads
+            record_reads(inner, os.getcwd(), os.environ.get('CCH_SESSION_ID', ''))
+        except Exception:
+            pass
+
     # Generate cairn-graph footer for code-file reads (best-effort)
     footer_line = None
     if exit_code == 0 and stdout_bytes and generate_footer is not None:
