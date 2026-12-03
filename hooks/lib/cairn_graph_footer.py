@@ -124,11 +124,30 @@ def _find_graph_db(start_dir: str) -> Optional[Path]:
     while True:
         candidate = d / '.code-review-graph' / 'graph.db'
         if candidate.is_file():
+            _repair_graph(candidate)
             return candidate
         parent = d.parent
         if parent == d:
             return None
         d = parent
+
+
+def _repair_graph(db: Path) -> None:
+    """Run cairn's C/C++ node repair (cairn/cfix.py) before reading a graph
+    directly: code-review-graph's watch daemon re-parses edited files with the
+    unrepaired extractor. Incremental and stdlib-only, so it is loaded by path
+    without importing the cairn package. Never raises."""
+    try:
+        import importlib.util
+        home = Path(os.environ.get('CAIRN_HOME', '/mnt/ssd/Projects/cairn'))
+        spec = importlib.util.spec_from_file_location('cairn_cfix', home / 'cairn' / 'cfix.py')
+        if spec is None or spec.loader is None:
+            return
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.ensure(db)
+    except Exception:
+        pass
 
 
 def _find_cairn_db() -> Optional[Path]:

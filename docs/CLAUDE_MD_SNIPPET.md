@@ -22,6 +22,8 @@ equivalent.
 | Run many commands at once     | pipe one-per-line to `cch-batch.py` (concurrent, one tool call — see below) |
 | Remote work over SSH          | `ssh-tool.py open NAME user@host [--password-file PATH] [-A] [-L/-R spec]` then `ssh-tool.py run NAME -- CMD` — persistent multiplexed session (no per-turn reconnect/reauth), still gets cch caching for free since it's a plain wrapped Bash command. `ssh-tool.py --help` for detach/tunnel/copy/list/reset. Plain `ssh`/`sshpass` remain fine for anything one-off. |
 
+**Use the browser whenever a page needs it.** If `curl` returns a JS shell, an empty listing or a login wall, render it with `cch-html.py --url URL` before calling the page unreachable. Never report "needs a browser" as a blocker.
+
 **cch-html — when and when not.** It is a READ tool for page *content*.
 Use it when you want what a page *says* (articles, docs, listings, any
 remote page). Do NOT use it when you need the actual markup — attributes,
@@ -53,7 +55,15 @@ graph miss (and treat a miss as possible graph staleness — `crg update`).
 Symbol-shaped greps are answered from the graph at the hook layer anyway, so
 going to the graph first just skips the round-trip. Not every repo has a graph:
 it builds on first session contact and refreshes hourly, so an empty
-`--summary` means still-building, not absent.
+`--summary` means still-building, not absent. Under `CAIRN_ISOLATED=1`,
+`--context-pack` and `--knowledge` return no memories.
+
+**C and C++ graphs:** `cairn.cfix` repairs code-review-graph's C/C++ nodes
+before every query: parameter types recorded as classes are removed, typedefs
+become `Type`, functions defined through macros (`THD_FUNCTION`,
+`CH_IRQ_HANDLER`) take their real name, and file-scope variables (`Variable`)
+and header prototypes are added. A `Variable` lookup works for globals such as
+`ETHD1_logical_interfaces`.
 
 **Edit / write via Bash helpers** (no read-before-edit cost — full file
 never enters context):
@@ -142,11 +152,14 @@ returned 0.
 (Reference: `CCH_PROPAGATE_EXIT=1` restores raw exit propagation;
 wrapper-usage errors like bad argv still propagate loudly.)
 
-**`pkill -f` / `pgrep -f` self-match.** `-f` matches the whole command
-line, including the wrapper chain that contains your own pattern, so
-`pkill -f forscan_elm.py` kills its own shell (exit 144). Use a PID file
-(`echo $! > x.pid; kill "$(cat x.pid)"`) or exclude yourself
-(`pgrep -f foo | grep -v $$`).
+**`pkill -f` / `pgrep -f` are safe to use directly.** The Bash hook runs any
+command containing `pkill`, `pgrep`, `killall` or `ps … | grep` from a private
+script file, so the pattern no longer appears in any ancestor's command line
+and cannot match the calling shell. Plain `pkill -f forscan_elm.py` works.
+
+**Waiting on a condition.** `sleep N; check` is refused by the harness. Write
+the wait as `until CHECK; do sleep 5; done` (Bash with `run_in_background`
+for one notification, or Monitor for a stream) from the start.
 
 **`cch-batch.py` — run many independent commands concurrently in ONE
 tool call.** Pipe commands (one per line, blanks and `#`-comments

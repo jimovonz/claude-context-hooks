@@ -23,6 +23,7 @@ doesn't cover -- this is additive, not a replacement.
 Usage:
   ssh-tool.py open ugv3-nav root@10.147.20.31 --password-file ~/.claude/secrets/ugv3 --no-host-key-check
   ssh-tool.py open basestation1 ubuntu@basestation.local -A -i ~/.ssh/id_field
+  ssh-tool.py open ugv022 rpl@ugv-022-nav-2 --source /opt/ros/humble/setup.bash
   ssh-tool.py run ugv3-nav -- systemctl status nav-controller
   ssh-tool.py run ugv3-nav --detach -- ./long_calibration.sh
   ssh-tool.py jobs ugv3-nav
@@ -220,6 +221,7 @@ def do_open(args):
             'needs_password': password is not None,
             'no_host_key_check': args.no_host_key_check,
             'extra_opts': args.opt or [],
+            'source': args.source or [],
             'tunnels': [{'direction': d, 'spec': s} for d, s in (args.forward or [])],
             'opened_at': time.time(), 'last_used_at': time.time(),
         }
@@ -295,6 +297,13 @@ def _ensure_live(name: str, sess: dict, reg: dict, allow_password: str | None = 
         die(f"failed to auto-reconnect '{name}'.")
 
 
+def _remote_path(path: str) -> str:
+    """Shell-quote a remote path, letting a leading ~/ expand to $HOME."""
+    if path.startswith('~/'):
+        return '"$HOME"/' + shlex.quote(path[2:])
+    return shlex.quote(path)
+
+
 def do_run(args):
     with session_registry() as reg:
         sess = get_session(reg, args.name)
@@ -305,20 +314,16 @@ def do_run(args):
     if not remote_cmd:
         die('no remote command given (usage: ssh-tool.py run <name> -- <command>)')
 
-    # Plain non-interactive ssh commands never source ~/.bashrc (Ubuntu's
-    # default .bashrc explicitly early-exits via `case $- in *i*) ;; *) return;;
-    # esac` when it's not an interactive shell), so aliases/functions/PATH
-    # additions defined there (a common pattern on this fleet, e.g. the
-    # `leases` helper living in ~/.local/bin) silently don't exist for a bare
-    # `ssh host -- cmd`. Running the command through `bash -lic` forces bash to
-    # treat itself as an interactive login shell so both .bashrc AND the
-    # login-only .profile (where ~/.local/bin gets added to PATH on this
-    # fleet) actually get sourced, at the
-    # cost of a benign "cannot set terminal process group" stderr warning
-    # (no controlling tty over a plain ssh channel) -- expected noise, not a
-    # real error; the command's real output/exit code are unaffected.
+    # Run through a non-interactive login shell. -l sources ~/.profile, which
+    # puts ~/.local/bin on PATH on this fleet (e.g. the `leases` helper).
+    # Deliberately not `bash -i`: that matches reverse-shell EDR signatures
+    # on the local ssh command line (YAG endpoints run Defender). Ubuntu's
+    # ~/.bashrc returns early for non-interactive shells, so anything a host
+    # sets after that guard (e.g. ROS setup) is loaded by sourcing it
+    # explicitly: `open --source FILE`.
     if not args.no_bashrc:
-        remote_cmd = f'bash -lic {shlex.quote(remote_cmd)}'
+        prelude = ''.join(f'. {_remote_path(f)}; ' for f in sess.get('source') or [])
+        remote_cmd = f'bash -lc {shlex.quote(prelude + remote_cmd)}'
 
     if args.detach:
         label = args.label or f'job-{int(time.time())}-{os.getpid()}'
@@ -541,6 +546,9 @@ def build_parser():
     op.add_argument('--password-env', nargs='?', const='SSHPASS', default=None)
     op.add_argument('--no-host-key-check', action='store_true')
     op.add_argument('-o', '--opt', action='append')
+    op.add_argument('--source', action='append', metavar='FILE',
+                     help='remote file to source before each run command, e.g. '
+                          '/opt/ros/humble/setup.bash (repeatable; ~/ allowed)')
     op.add_argument('-L', dest='forward', action='append', nargs=1,
                      metavar='SPEC', help='local port forward, e.g. -L 8080:localhost:80')
     op.add_argument('-R', dest='forward_r', action='append', nargs=1, metavar='SPEC')
@@ -552,7 +560,8 @@ def build_parser():
     run.add_argument('--detach', action='store_true')
     run.add_argument('--label')
     run.add_argument('--no-bashrc', action='store_true',
-                      help="don't source ~/.bashrc (skip the bash -ic wrap)")
+                      help="run the command as given, without the bash -lc "
+                           "login-shell wrap or --source files")
     run.add_argument('command', nargs='*')
     run.set_defaults(func=do_run)
 
