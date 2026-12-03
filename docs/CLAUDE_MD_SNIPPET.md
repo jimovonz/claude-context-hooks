@@ -55,7 +55,15 @@ graph miss (and treat a miss as possible graph staleness — `crg update`).
 Symbol-shaped greps are answered from the graph at the hook layer anyway, so
 going to the graph first just skips the round-trip. Not every repo has a graph:
 it builds on first session contact and refreshes hourly, so an empty
-`--summary` means still-building, not absent.
+`--summary` means still-building, not absent. Under `CAIRN_ISOLATED=1`,
+`--context-pack` and `--knowledge` return no memories.
+
+**C and C++ graphs:** `cairn.cfix` repairs code-review-graph's C/C++ nodes
+before every query: parameter types recorded as classes are removed, typedefs
+become `Type`, functions defined through macros (`THD_FUNCTION`,
+`CH_IRQ_HANDLER`) take their real name, and file-scope variables (`Variable`)
+and header prototypes are added. A `Variable` lookup works for globals such as
+`ETHD1_logical_interfaces`.
 
 **Edit / write via Bash helpers** (no read-before-edit cost — full file
 never enters context):
