@@ -202,22 +202,54 @@ def _rtk_asset_name() -> str:
     return ""
 
 
+# rtk init can prompt: rtk >= 1.x asks whether to trust detected custom
+# filters, which --auto-patch does not answer. Its output is captured, so the
+# prompt is invisible, and an inherited terminal stdin blocks the installer
+# forever. stdin is DEVNULL (a prompt reads EOF and takes its default) and the
+# run is bounded.
+RTK_INIT_TIMEOUT_S = 60
+
+
+def _rtk_init_flags(rtk: str) -> list[str]:
+    """Flags for a non-interactive rtk init, limited to what this rtk accepts."""
+    flags = ["-g", "--auto-patch"]
+    try:
+        help_text = subprocess.run(
+            [rtk, "init", "--help"], capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=RTK_INIT_TIMEOUT_S,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return flags
+    if "--no-trust-filters" in help_text:
+        # Leave custom filters disabled rather than trust them unseen; running
+        # `rtk init` by hand can still opt in. Older rtk lacks the flag and
+        # would reject it, so it is only passed when advertised.
+        flags.append("--no-trust-filters")
+    return flags
+
+
 def _rtk_init() -> bool:
-    """Run rtk init -g --auto-patch to register the Claude Code hook."""
+    """Run rtk init non-interactively to register the Claude Code hook."""
     rtk = shutil.which("rtk") or str(BIN_DST / "rtk")
+    cmd = [rtk, "init", *_rtk_init_flags(rtk)]
+    shown = "rtk " + " ".join(cmd[1:])
     try:
         result = subprocess.run(
-            [rtk, "init", "-g", "--auto-patch"],
-            capture_output=True, text=True,
+            cmd, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=RTK_INIT_TIMEOUT_S,
         )
-        if result.returncode == 0:
-            print("  INIT  rtk init -g --auto-patch")
-            return True
-        print(f"  !! rtk init failed: {result.stderr.strip()}")
+    except subprocess.TimeoutExpired:
+        print(f"  !! {shown} timed out after {RTK_INIT_TIMEOUT_S}s; "
+              f"run it in a terminal to answer its prompts")
         return False
     except Exception as exc:
         print(f"  !! rtk init error: {exc}")
         return False
+    if result.returncode == 0:
+        print(f"  INIT  {shown}")
+        return True
+    print(f"  !! rtk init failed: {(result.stderr or result.stdout).strip()}")
+    return False
 
 
 def install_rtk() -> bool:
